@@ -64,7 +64,8 @@ def main(argv):
     os.makedirs(parent, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(LINE + "\n")
-    # Round-trip verify what landed on disk: exact bytes and a fresh gate pass.
+    # Round-trip verify what landed on disk: exact bytes and a fresh gate
+    # pass, so a truncated or re-encoded write cannot slip through.
     with open(path, "r", encoding="utf-8") as handle:
         on_disk = handle.read()
     if on_disk != LINE + "\n":

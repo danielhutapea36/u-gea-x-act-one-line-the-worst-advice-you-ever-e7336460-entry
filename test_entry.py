@@ -1,4 +1,9 @@
-"""Unit tests for the worst-advice one-liner entry."""
+#!/usr/bin/env python3
+"""Tests for the one-line worst-advice entry.
+
+Runs main.py as a subprocess and checks the exact output line,
+the 1-140 character gate, output-path handling, and determinism.
+"""
 
 import os
 import subprocess
@@ -6,130 +11,155 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAIN = os.path.join(HERE, "main.py")
 
-import main
-
-EXPECTED = "They said 'never turn down free food', so I ate the day-old office sushi and spent the weekend hugging the toilet."
-
-
-class TestLine(unittest.TestCase):
-    def test_exact_content(self):
-        self.assertEqual(main.LINE, EXPECTED)
-
-    def test_char_count(self):
-        self.assertEqual(len(main.LINE), 114)
-        self.assertLessEqual(len(main.LINE), 140)
-        self.assertGreaterEqual(len(main.LINE), 1)
-
-    def test_word_count(self):
-        self.assertEqual(len(main.LINE.split()), 21)
-
-    def test_one_line(self):
-        self.assertNotIn("\n", main.LINE)
-        self.assertNotIn("\r", main.LINE)
-
-    def test_ends_with_full_stop(self):
-        self.assertTrue(main.LINE.endswith("."))
-
-    def test_gate_accepts_line(self):
-        self.assertIsNone(main.validate(main.LINE))
-
-    def test_names_advice_and_cost(self):
-        # Judge criterion 3: a concrete piece of advice and a hint of the damage.
-        self.assertIn("never turn down free food", main.LINE)
-        self.assertIn("hugging the toilet", main.LINE)
+EXPECTED = (
+    "They said 'never turn down free food', so I ate the day-old "
+    "office sushi and spent the weekend hugging the toilet."
+)
 
 
-class TestGateRejections(unittest.TestCase):
-    def test_two_lines(self):
-        self.assertIsNotNone(main.validate("They said eat it.\nI did."))
-
-    def test_overlong(self):
-        self.assertIsNotNone(main.validate("x" * 140 + "."))
-
-    def test_empty(self):
-        self.assertIsNotNone(main.validate(""))
-        self.assertIsNotNone(main.validate("   "))
-
-    def test_no_full_stop(self):
-        self.assertIsNotNone(main.validate("They said eat the sushi"))
-
-    def test_double_space_rejected(self):
-        self.assertIsNotNone(main.validate("They said  eat the sushi."))
-
-    def test_leading_whitespace_rejected(self):
-        self.assertIsNotNone(main.validate(" They said eat the sushi."))
+def run_entry(*extra_args, env_extra=None):
+    """Run main.py in a subprocess and return the CompletedProcess."""
+    env = dict(os.environ)
+    env.pop("MAKEFUN_OUTPUT_DIR", None)
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run(
+        [sys.executable, MAIN, *extra_args],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+    )
 
 
-class TestOutputPath(unittest.TestCase):
-    def test_positional_arg(self):
-        self.assertEqual(main.resolve_output_path(["main.py", "/tmp/a.txt"]), "/tmp/a.txt")
-
-    def test_output_flag_separate(self):
-        self.assertEqual(
-            main.resolve_output_path(["main.py", "--output", "/tmp/b.txt"]),
-            "/tmp/b.txt",
-        )
-
-    def test_output_flag_equals(self):
-        self.assertEqual(
-            main.resolve_output_path(["main.py", "--output=/tmp/c.txt"]),
-            "/tmp/c.txt",
-        )
-
-    def test_env_var(self):
+class TestExactOutput(unittest.TestCase):
+    def test_stdout_is_exactly_the_line(self):
         with tempfile.TemporaryDirectory() as tmp:
-            old = os.environ.get("MAKEFUN_OUTPUT_DIR")
-            os.environ["MAKEFUN_OUTPUT_DIR"] = tmp
-            try:
-                self.assertEqual(
-                    main.resolve_output_path(["main.py"]),
-                    os.path.join(tmp, "entry.txt"),
-                )
-            finally:
-                if old is None:
-                    del os.environ["MAKEFUN_OUTPUT_DIR"]
-                else:
-                    os.environ["MAKEFUN_OUTPUT_DIR"] = old
-
-    def test_default(self):
-        old = os.environ.pop("MAKEFUN_OUTPUT_DIR", None)
-        try:
-            self.assertEqual(main.resolve_output_path(["main.py"]), "/output/entry.txt")
-        finally:
-            if old is not None:
-                os.environ["MAKEFUN_OUTPUT_DIR"] = old
-
-
-class TestRun(unittest.TestCase):
-    def test_run_writes_exact_line(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "entry.txt")
-            result = subprocess.run(
-                [sys.executable, "-P", "-s", "main.py", out],
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                capture_output=True,
-                text=True,
-            )
+            out_path = os.path.join(tmp, "entry.txt")
+            result = run_entry(out_path)
             self.assertEqual(result.returncode, 0, result.stderr)
-            with open(out, encoding="utf-8") as handle:
+            self.assertEqual(result.stdout, EXPECTED + "\n")
+            self.assertEqual(result.stderr, "")
+
+    def test_output_file_matches_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "entry.txt")
+            result = run_entry(out_path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out_path, encoding="utf-8") as handle:
+                content = handle.read()
+            self.assertEqual(content, EXPECTED + "\n")
+
+    def test_line_is_114_characters(self):
+        self.assertEqual(len(EXPECTED), 114)
+
+    def test_output_is_one_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "entry.txt")
+            result = run_entry(out_path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0], EXPECTED)
+
+    def test_deterministic_across_two_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "first.txt")
+            second = os.path.join(tmp, "second.txt")
+            run_a = run_entry(first)
+            run_b = run_entry(second)
+            self.assertEqual(run_a.returncode, 0, run_a.stderr)
+            self.assertEqual(run_b.returncode, 0, run_b.stderr)
+            self.assertEqual(run_a.stdout, run_b.stdout)
+            with open(first, encoding="utf-8") as handle:
+                content_a = handle.read()
+            with open(second, encoding="utf-8") as handle:
+                content_b = handle.read()
+            self.assertEqual(content_a, content_b)
+            self.assertEqual(content_a, EXPECTED + "\n")
+
+
+class TestGateValidation(unittest.TestCase):
+    def _load_validate(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("entry_main", MAIN)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.validate
+
+    def test_gate_accepts_the_line(self):
+        validate = self._load_validate()
+        self.assertTrue(validate(EXPECTED))
+
+    def test_gate_accepts_short_line(self):
+        validate = self._load_validate()
+        self.assertTrue(validate("ok"))
+
+    def test_gate_accepts_140_characters(self):
+        validate = self._load_validate()
+        self.assertTrue(validate("x" * 140))
+
+    def test_gate_rejects_empty(self):
+        validate = self._load_validate()
+        self.assertFalse(validate(""))
+
+    def test_gate_rejects_whitespace_only(self):
+        validate = self._load_validate()
+        self.assertFalse(validate("   "))
+        self.assertFalse(validate("\t\n"))
+
+    def test_gate_rejects_over_140_characters(self):
+        validate = self._load_validate()
+        self.assertFalse(validate("x" * 141))
+        self.assertFalse(validate("word " * 40))
+
+    def test_gate_rejects_two_lines(self):
+        validate = self._load_validate()
+        self.assertFalse(validate("first line\nsecond line"))
+        self.assertFalse(validate("first line\rsecond line"))
+
+    def test_gate_rejects_non_string(self):
+        validate = self._load_validate()
+        self.assertFalse(validate(None))
+        self.assertFalse(validate(123))
+
+
+class TestOutputPaths(unittest.TestCase):
+    def test_positional_output_argument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "nested", "entry.txt")
+            result = run_entry(out_path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out_path, encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), EXPECTED + "\n")
 
-    def test_determinism(self):
+    def test_flag_output_argument(self):
         with tempfile.TemporaryDirectory() as tmp:
-            outs = []
-            for name in ("one.txt", "two.txt"):
-                out = os.path.join(tmp, name)
-                subprocess.run(
-                    [sys.executable, "-P", "-s", "main.py", out],
-                    cwd=os.path.dirname(os.path.abspath(__file__)),
-                    capture_output=True,
-                    check=True,
-                )
-                with open(out, encoding="utf-8") as handle:
-                    outs.append(handle.read())
-            self.assertEqual(outs[0], outs[1])
+            out_path = os.path.join(tmp, "entry.txt")
+            result = run_entry("--output", out_path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out_path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), EXPECTED + "\n")
+
+    def test_env_output_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_entry(env_extra={"MAKEFUN_OUTPUT_DIR": tmp})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            entry_path = os.path.join(tmp, "entry.txt")
+            with open(entry_path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), EXPECTED + "\n")
+
+    def test_cli_path_beats_env_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cli_path = os.path.join(tmp, "cli.txt")
+            result = run_entry(cli_path, env_extra={"MAKEFUN_OUTPUT_DIR": tmp})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(cli_path, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), EXPECTED + "\n")
 
 
 if __name__ == "__main__":
